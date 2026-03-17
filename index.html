@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>圣言音频转换</title>
+    <script src="lame.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-align: center; padding: 20px; background-color: #FDFBF7; margin: 0; }
+        .container { background: white; border-radius: 12px; padding: 40px 30px; margin-top: 40px; box-shadow: 0 8px 20px rgba(0,0,0,0.06); border-top: 5px solid #9E1B1B; }
+        h1 { color: #1a1a1a; font-family: "Georgia", "Times New Roman", serif; font-size: 26px; margin-bottom: 5px; letter-spacing: 1px; }
+        p.quote { color: #8B7355; font-size: 14px; font-style: italic; margin-bottom: 30px; }
+        
+        .btn { display: inline-block; padding: 14px 24px; border-radius: 6px; font-size: 16px; font-weight: 500; text-decoration: none; border: none; width: 85%; margin-top: 15px; cursor: pointer; transition: opacity 0.3s; box-sizing: border-box; }
+        
+        #upload-btn { background-color: #1D3C78; color: white; }
+        #upload-btn:disabled { background-color: #D1D1D6; color: #8E8E93; }
+        
+        /* 保存按钮 - 较暗的红色 */
+        #download-link { background-color: #9E1B1B; color: white; }
+        
+        /* 分享按钮 - 微信的绿色调，但保持低调 */
+        #share-btn { background-color: #2BA245; color: white; display: none; }
+
+        #file-input { display: none; }
+        #status { margin-top: 25px; font-weight: 500; color: #4A4A4A; font-size: 15px; }
+        #download-area { margin-top: 25px; display: none; }
+        audio { width: 100%; height: 40px; margin-bottom: 15px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>✝ 圣言传递 ✝</h1>
+        <p class="quote">"你们往普天下去，向一切受造物宣传福音。" (谷 16:15)<br>纯本地运行 · 保护隐私 · 无需网络</p>
+        
+        <input type="file" id="file-input" accept=".m4a,audio/*" />
+        <button class="btn" id="upload-btn">1. 选取音频文件</button>
+        
+        <p id="status">主赐平安，请选取需要转换的文件。</p>
+
+        <div id="download-area">
+            <audio id="audio-player" controls></audio>
+            <!-- 原来的保存按钮 -->
+            <a id="download-link" class="btn" download="converted.mp3">2. 保存 MP3 至手机</a>
+            <!-- 新增的分享按钮 -->
+            <button id="share-btn" class="btn">3. 唤起微信分享 🕊️</button>
+        </div>
+    </div>
+
+    <!-- 离线魔法代码 -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js');
+        }
+    </script>
+
+    <script>
+        const uploadBtn = document.getElementById('upload-btn');
+        const fileInput = document.getElementById('file-input');
+        const statusText = document.getElementById('status');
+        const downloadArea = document.getElementById('download-area');
+        const downloadLink = document.getElementById('download-link');
+        const shareBtn = document.getElementById('share-btn');
+        const audioPlayer = document.getElementById('audio-player');
+
+        // 用来临时存放转好的 MP3 文件，方便分享
+        let currentMp3File = null;
+
+        uploadBtn.addEventListener('click', () => { fileInput.click(); });
+
+        fileInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            statusText.innerText = "正在读取音频，请稍候... 🕊️";
+            statusText.style.color = "#1D3C78";
+            uploadBtn.disabled = true;
+            downloadArea.style.display = "none";
+            shareBtn.style.display = "none"; // 隐藏分享按钮
+
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+                statusText.innerText = "读取成功，正在转换为通用格式...";
+
+                const numChannels = audioBuffer.numberOfChannels;
+                const sampleRate = audioBuffer.sampleRate;
+                const encoder = new lamejs.Mp3Encoder(numChannels, sampleRate, 128); 
+                
+                const left = audioBuffer.getChannelData(0);
+                const right = numChannels > 1 ? audioBuffer.getChannelData(1) : left;
+                const sampleBlockSize = 1152; 
+                const mp3Data = [];
+
+                for (let i = 0; i < left.length; i += sampleBlockSize) {
+                    const leftChunk = left.subarray(i, i + sampleBlockSize);
+                    const rightChunk = right.subarray(i, i + sampleBlockSize);
+                    const leftInt16 = new Int16Array(leftChunk.length);
+                    const rightInt16 = new Int16Array(rightChunk.length);
+                    for (let j = 0; j < leftChunk.length; j++) {
+                        leftInt16[j] = Math.max(-32768, Math.min(32767, leftChunk[j] * 32767.5));
+                        rightInt16[j] = Math.max(-32768, Math.min(32767, rightChunk[j] * 32767.5));
+                    }
+                    let mp3buf = numChannels === 1 ? encoder.encodeBuffer(leftInt16) : encoder.encodeBuffer(leftInt16, rightInt16);
+                    if (mp3buf.length > 0) mp3Data.push(mp3buf);
+                }
+                const finalBuf = encoder.flush();
+                if (finalBuf.length > 0) mp3Data.push(finalBuf);
+
+                const finalFileName = "圣言音频_" + file.name.replace(/\.[^/.]+$/, "") + ".mp3";
+                
+                // 核心改动：生成真实的 File 对象，这是系统分享所必须的
+                currentMp3File = new File(mp3Data, finalFileName, { type: 'audio/mp3' });
+                
+                const url = URL.createObjectURL(currentMp3File);
+
+                audioPlayer.src = url;
+                downloadLink.href = url;
+                downloadLink.download = finalFileName; 
+
+                statusText.innerText = "转换完成，感谢天主！✨";
+                statusText.style.color = "#8B7355";
+                
+                // 显示下载区域和分享按钮
+                downloadArea.style.display = "block";
+                
+                // 检查苹果手机是否支持原生分享功能，如果支持就显示按钮
+                if (navigator.canShare && navigator.canShare({ files: [currentMp3File] })) {
+                    shareBtn.style.display = "inline-block";
+                }
+
+            } catch (error) {
+                console.error("转换失败:", error);
+                statusText.innerText = "抱歉，转换遇到问题，请重新选择文件。";
+                statusText.style.color = "#9E1B1B";
+            } finally {
+                uploadBtn.disabled = false;
+                fileInput.value = '';
+            }
+        });
+
+        // 绑定分享按钮的点击事件
+        shareBtn.addEventListener('click', async () => {
+            if (currentMp3File) {
+                try {
+                    await navigator.share({
+                        files: [currentMp3File],
+                        title: '分享圣言音频',
+                    });
+                    console.log('分享面板已唤起');
+                } catch (error) {
+                    console.log('用户取消了分享或分享失败', error);
+                }
+            }
+        });
+    </script>
+</body>
+</html>
